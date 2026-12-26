@@ -1,0 +1,122 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><title>Mon Patrimoine</title><meta name="theme-color" content="#0e1830"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Patrimoine">
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0e1830;color:#e8ecf4;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:24px 16px}
+.c{width:100%;max-width:380px;background:#171e2e;border:1px solid #2a3347;border-radius:16px;padding:28px 22px}
+h1{font-size:1.5rem;margin:0 0 18px}label.t{display:block;margin:12px 0 6px;color:#9aa6bb;font-size:.9rem}
+input[type=password],input[type=email]{width:100%;padding:13px 14px;border-radius:10px;border:1px solid #36425c;background:#0f1420;color:#e8ecf4;font-size:1rem}
+button{width:100%;margin-top:16px;padding:13px;border:0;border-radius:10px;background:#f6b236;color:#1c2433;font-weight:700;font-size:1rem;cursor:pointer}button:disabled{opacity:.6}
+label.r{display:flex;gap:8px;align-items:center;margin-top:14px;color:#9aa6bb;font-size:.9rem}#e{color:#ff8a8a;margin-top:12px;min-height:1.4em;font-size:.95rem}</style></head>
+<body><form class="c" id="f"><h1>Mon Patrimoine</h1>
+<label class="t" for="m">E-mail</label><input type="email" id="m" autocomplete="username" required>
+<label class="t" for="p">Mot de passe</label><input type="password" id="p" autocomplete="current-password" required>
+<label class="r"><input type="checkbox" id="r" checked> Retenir sur cet appareil</label>
+<button type="submit" id="b">Se connecter</button><div id="e"></div></form>
+<script>
+(function(){
+var U="https://jzwzwlsxkdzitdseclbh.supabase.co",K="sb_publishable_JdenZVWf_5djWbdnEOVsnA__DEr2nXj",NS="mp:",AK="mpauth";
+var RL=window.localStorage,SS=window.sessionStorage;
+var tok=null,rp=null;
+var f=document.getElementById("f"),E=document.getElementById("e"),B=document.getElementById("b");
+function msg(t){E.textContent=t||""}
+function fail(x){return x&&x.message?x.message:String(x)}
+async function auth(body,grant){
+  var r=await fetch(U+"/auth/v1/token?grant_type="+grant,{method:"POST",headers:{apikey:K,"Content-Type":"application/json"},body:JSON.stringify(body)});
+  if(!r.ok){var er=new Error("auth");er.code=r.status;throw er}
+  var j=await r.json();
+  tok={at:j.access_token,rt:j.refresh_token,exp:Date.now()+(j.expires_in||3600)*1000};
+  var s=document.getElementById("r")&&document.getElementById("r").checked?RL:SS;
+  try{(RL.getItem(AK)?RL:s).setItem(AK,tok.rt)}catch(x){}
+}
+async function ensure(){
+  if(tok.exp-Date.now()>60000)return;
+  if(!rp){rp=auth({refresh_token:tok.rt},"refresh_token").finally(function(){rp=null})}
+  return rp;
+}
+function H(x){var h={apikey:K,Authorization:"Bearer "+tok.at};for(var k in x)h[k]=x[k];return h}
+async function pull(){
+  await ensure();
+  var r=await fetch(U+"/rest/v1/etat?select=key,value&limit=1000",{headers:H()});
+  if(!r.ok)throw new Error("etat "+r.status);
+  var rows=await r.json(),seen={};
+  rows.forEach(function(x){seen[x.key]=1;RL.setItem(NS+x.key,x.value)});
+  for(var i=0;i<RL.length;i++){var k=RL.key(i);if(k&&k.indexOf(NS)===0&&!seen[k.slice(NS.length)])dirty[k.slice(NS.length)]=1}
+  if(Object.keys(dirty).length)sched();
+}
+async function getApp(){
+  await ensure();
+  var r=await fetch(U+"/storage/v1/object/authenticated/app/app.html?t="+Date.now(),{headers:H(),cache:"no-store"});
+  if(!r.ok){var er=new Error("app");er.code=r.status;throw er}
+  return r.text();
+}
+var dirty={},del={},timer=null,skip={tab:1,__syncT:1};
+function sched(){clearTimeout(timer);timer=setTimeout(flush,800)}
+async function flush(){
+  clearTimeout(timer);
+  var up=Object.keys(dirty),dl=Object.keys(del);if(!up.length&&!dl.length)return;
+  dirty={};del={};
+  try{
+    await ensure();
+    if(up.length){
+      var rows=[];up.forEach(function(k){var v=RL.getItem(NS+k);if(v!==null)rows.push({key:k,value:v,updated_at:new Date().toISOString()})});
+      if(rows.length){var r=await fetch(U+"/rest/v1/etat?on_conflict=user_id,key",{method:"POST",headers:H({"Content-Type":"application/json",Prefer:"resolution=merge-duplicates,return=minimal"}),body:JSON.stringify(rows)});if(!r.ok)throw new Error("push "+r.status)}
+    }
+    for(var i=0;i<dl.length;i++){var d=await fetch(U+"/rest/v1/etat?key=eq."+encodeURIComponent(dl[i]),{method:"DELETE",headers:H()});if(!d.ok)throw new Error("del "+d.status)}
+  }catch(x){
+    up.forEach(function(k){dirty[k]=1});dl.forEach(function(k){del[k]=1});
+    timer=setTimeout(flush,20000);
+  }
+}
+function names(){var o=[];for(var i=0;i<RL.length;i++){var k=RL.key(i);if(k&&k.indexOf(NS)===0)o.push(k.slice(NS.length))}return o}
+var W={
+  getItem:function(k){return RL.getItem(NS+k)},
+  setItem:function(k,v){k=String(k);RL.setItem(NS+k,String(v));if(!skip[k]){dirty[k]=1;delete del[k];sched()}},
+  removeItem:function(k){k=String(k);RL.removeItem(NS+k);if(!skip[k]){del[k]=1;delete dirty[k];sched()}},
+  clear:function(){names().forEach(function(k){W.removeItem(k)})},
+  key:function(i){var n=names();return n[i]===undefined?null:n[i]}
+};
+Object.defineProperty(W,"length",{get:function(){return names().length}});
+async function open(){
+  msg("Ouverture…");
+  await pull();
+  var html=await getApp();
+  window.mpFn=async function(n,b){await ensure();var r=await fetch(U+"/functions/v1/"+n,{method:"POST",headers:H({"Content-Type":"application/json"}),body:JSON.stringify(b||{})});if(!r.ok){var e=new Error("fn");e.code=r.status;throw e}return r.json()};
+  try{Object.defineProperty(window,"localStorage",{value:W,configurable:true})}catch(x){}
+  document.open();document.write(html);document.close();
+  window.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")flush()});
+  window.addEventListener("pagehide",flush);
+  try{SS.setItem("mp_hb",String(Date.now()))}catch(x){}
+  beat();setInterval(beat,60000);
+  window.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")beat()});
+}
+async function beat(){
+  try{
+    await ensure();
+    var r=await fetch(U+"/rest/v1/etat?select=value&key=eq.banque",{headers:H()});
+    if(!r.ok)throw new Error("hb "+r.status);
+    var rows=await r.json();
+    SS.setItem("mp_hb",String(Date.now()));
+    if(rows[0]&&typeof rows[0].value==="string"&&RL.getItem(NS+"banque")!==rows[0].value)RL.setItem(NS+"banque",rows[0].value);
+  }catch(x){}
+}
+function explain(x){
+  if(x&&x.message==="auth"){return x.code===400||x.code===401||x.code===422?"E-mail ou mot de passe incorrect.":"Connexion refusée ("+x.code+")."}
+  if(x&&x.message==="app")return "Application introuvable dans Supabase (code "+x.code+"). Dépose app.html dans le bucket « app ».";
+  if(x&&/^etat/.test(x.message))return "Table « etat » inaccessible ("+x.message+"). Vérifie le script SQL.";
+  return "Pas de connexion ou erreur réseau.";
+}
+try{if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js")}catch(x){}
+if(location.hash==="#sortir"){try{RL.removeItem(AK);SS.removeItem(AK)}catch(x){}location.hash=""}
+f.addEventListener("submit",async function(ev){
+  ev.preventDefault();B.disabled=true;msg("");
+  try{await auth({email:document.getElementById("m").value.trim(),password:document.getElementById("p").value},"password");await open()}
+  catch(x){msg(explain(x));B.disabled=false}
+});
+var saved=null;try{saved=RL.getItem(AK)||SS.getItem(AK)}catch(x){}
+if(saved){
+  f.style.visibility="hidden";
+  (async function(){
+    try{await auth({refresh_token:saved},"refresh_token");await open()}
+    catch(x){f.style.visibility="visible";if(x&&x.message==="auth"){try{RL.removeItem(AK);SS.removeItem(AK)}catch(y){}}else{msg(explain(x))}B.disabled=false}
+  })();
+}
+})();
+</script></body></html>
